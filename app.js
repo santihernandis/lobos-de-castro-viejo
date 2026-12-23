@@ -12,8 +12,9 @@ function h(tag, attrs, ...hijos) {
   el.append(...hijos.flat(Infinity).filter((x) => x != null && x !== false));
   return el;
 }
-const guardar = (k, v) => { try { localStorage.setItem("lobos." + k, JSON.stringify(v)); } catch (e) {} };
-const leer = (k) => { try { return JSON.parse(localStorage.getItem("lobos." + k)); } catch (e) { return null; } };
+const memoria = {};
+const guardar = (k, v) => { memoria[k] = JSON.stringify(v); try { localStorage.setItem("lobos." + k, memoria[k]); } catch (e) {} };
+const leer = (k) => { try { return JSON.parse(localStorage.getItem("lobos." + k)); } catch (e) { return JSON.parse(memoria[k] || "null"); } };
 function pintar(...nodos) { app.replaceChildren(...nodos.flat(Infinity).filter(Boolean)); }
 function ir(hash) { if (location.hash === hash) ruta(); else location.hash = hash; }
 const boton = (texto, alPulsar, clase) => h("button", { class: clase || "", type: "button", onclick: alPulsar }, texto);
@@ -117,7 +118,7 @@ function preparar() {
           value: cfg.nombres[i] || "", placeholder: `Jugador ${i + 1}`, maxlength: 20, "aria-label": `Nombre ${i + 1}`,
           oninput: (e) => { cfg.nombres[i] = e.target.value.trim(); guardar("ajustes", cfg); } }))),
       h("button", { class: "grande", type: "button", disabled: !!error, onclick: () => {
-        const semilla = crypto.getRandomValues(new Uint32Array(1))[0] % (1 << 20);
+        const semilla = crypto.getRandomValues(new Uint32Array(1))[0] % (1 << 18);
         const partida = { ...cfg, semilla };
         guardar("partida", { codigo: J.codificar(partida), estado: J.nuevaPartida(partida, cfg.nombres),
           historial: [], empezada: false });
@@ -178,6 +179,17 @@ function dirigir(p) {
   const hay = (rol) => s.jugadores.some((j) => j.rol === rol);
   const activo = (rol) => s.jugadores.some((j) => j.rol === rol && j.vivo);
 
+  // Elegir no redibuja la pantalla, así el reloj sigue corriendo.
+  function votacion() {
+    const confirmar = h("div", {});
+    const fichas = h("div", { class: "fichas" }, J.vivos(s).map((j) => boton(`${j.n}. ${j.nombre}`, (e) => {
+      for (const b of fichas.children) b.className = b === e.target ? "ficha activa" : "ficha";
+      confirmar.replaceChildren(boton(`Expulsar a ${j.nombre}`,
+        () => hacer(() => { s.linchado = s.noche; J.linchar(s, j.n); }, true), "grande"));
+    }, "ficha")));
+    return [h("p", { class: "nota" }, "Puedes expulsar cuando quieras, aunque no hayan pasado los 3 minutos."), fichas, confirmar];
+  }
+
   function pasosNoche() {
     const pasos = [["Cae la noche", () => [
       di("«La noche cae sobre Castro Viejo. Todo el mundo cierra los ojos.»"),
@@ -207,6 +219,18 @@ function dirigir(p) {
       !inactivo("vidente") && h("details", {}, h("summary", {}, "Ver quién es cada uno (responde con un gesto)"),
         h("ul", { class: "lista" }, J.vivos(s).map((j) => h("li", {}, `${j.n}. ${j.nombre}: ${j.rol === "lobo" ? "🐺 LOBO" : "no es lobo"}`)))),
       di("«La Vidente cierra los ojos.»")]]);
+    if (hay("zorra")) pasos.push(["La Zorra", () => [nota(`Es: ${quien("zorra")}`),
+      di("«La Zorra abre los ojos. Si quieres usar tu olfato, señala a una persona.»"),
+      inactivo("zorra") || s.zorraSinPoder ? nota("Ya no puede actuar: di la frase igualmente, espera unos segundos y sigue.") : [
+        nota("Mira a la persona señalada y a quien tiene a su izquierda y a su derecha. ¿Hay algún lobo entre los tres?"),
+        nota(`Lobos vivos: ${J.vivos(s).filter((j) => j.rol === "lobo").map((j) => j.nombre).join(", ")}`),
+        h("div", { class: "fichas" }, [["acierto", "Sí, ha acertado"], ["fallo", "No, ha fallado"]].map(([v, t]) =>
+          boton(t, () => hacer(() => { s.zorraResultado = s.zorraResultado === v ? null : v; }),
+            s.zorraResultado === v ? "ficha activa" : "ficha"))),
+        s.zorraResultado === "acierto" && nota("Dile con un gesto que ha acertado. Conserva el poder."),
+        s.zorraResultado === "fallo" && nota("Dile con un gesto que ha fallado. Pierde el poder."),
+        !s.zorraResultado && nota("Si no quiere usarlo, sigue sin marcar nada.")],
+      di("«La Zorra cierra los ojos.»")]]);
     pasos.push(["Los hombres lobo", () => [nota(`Son: ${quien("lobo")}`),
       s.noche === 1 && nota("La primera noche, deja que se reconozcan."),
       activo("nina") && !s.sinPoderes && nota(`La Niña (${quien("nina")}) puede espiar ahora.`),
@@ -254,6 +278,10 @@ function dirigir(p) {
   } else {
     cuerpo = [h("h1", {}, "El día"), s.avisos.map((t) => h("p", { class: "aviso" }, t)),
       di("Anuncia quién ha muerto y que enseñe su carta. Los muertos no hablan ni votan."),
+      activo("oso") && !s.sinPoderes && h("div", { class: "aviso" },
+        h("strong", {}, "🐻 ¿Toca decir AU?"),
+        h("p", {}, `Domador del Oso: ${J.vivos(s).find((j) => j.rol === "oso").nombre}. Mira a sus vecinos vivos, a izquierda y derecha. Si alguno es lobo, di en voz alta «¡AUUU!». Si no, no digas nada.`),
+        h("p", {}, `Lobos vivos: ${J.vivos(s).filter((j) => j.rol === "lobo").map((j) => j.nombre).join(", ")}`)),
       s.alguacil == null && [h("h2", {}, "⭐ Alguacil"),
         di("«El pueblo elige Alguacil. Su voto vale doble y decide los empates.»"),
         elegir(() => false, (n) => { s.alguacil = n; })],
@@ -262,9 +290,7 @@ function dirigir(p) {
       temporizador(),
       h("h3", {}, "¿A quién expulsa el pueblo?"),
       s.linchado === s.noche ? nota("La votación de hoy ya está hecha.")
-        : elegir(() => false, (n) => {
-          if (confirm(`¿Expulsar a ${J.jugador(s, n).nombre}?`)) { s.linchado = s.noche; J.linchar(s, n); }
-        }),
+        : votacion(),
       boton("Que caiga la noche 🌙", () => hacer(() => J.anochecer(s), true), "grande")];
   }
 

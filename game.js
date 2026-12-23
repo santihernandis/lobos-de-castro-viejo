@@ -22,10 +22,14 @@
       texto: "Mientras cazan los lobos puedes entreabrir los ojos para espiar. ¡Que no te pillen!" },
     guardian: { bit: 5, nombre: "Guardián", bando: "pueblo", icono: "🛡️",
       texto: "Cada noche proteges a un jugador de los lobos. No puedes repetir dos noches seguidas." },
-    anciano: { bit: 6, nombre: "Anciano", bando: "pueblo", icono: "🧓",
+    anciano: { bit: 6, nombre: "Árbol", bando: "pueblo", icono: "🌳",
       texto: "Resistes el primer ataque de los lobos. Si te mata el pueblo, la bruja o el cazador, el pueblo pierde sus poderes." },
     tonto: { bit: 7, nombre: "Tonto del pueblo", bando: "pueblo", icono: "🤪",
       texto: "Si te vota el pueblo, muestras tu carta y te salvas, pero ya no vuelves a votar." },
+    oso: { bit: 8, nombre: "Domador del Oso", bando: "pueblo", icono: "🐻",
+      texto: "Si al amanecer tienes a un lobo sentado a tu lado, el narrador aúlla: ¡AUUU!" },
+    zorra: { bit: 9, nombre: "La Zorra", bando: "pueblo", icono: "🦊",
+      texto: "De noche puedes señalar a alguien. Sabrás si hay un lobo entre esa persona y sus dos vecinos. Si no lo hay, pierdes el poder." },
   };
   const ESPECIALES = Object.keys(ROLES).filter((id) => ROLES[id].bit !== undefined);
 
@@ -44,7 +48,7 @@
 
   // 36 bits de datos + 4 de control = 8 caracteres.
   function control(v) {
-    let c = 5;
+    let c = 9;
     for (let i = 0; i < 9; i++) c = (c * 7 + Number((v >> BigInt(i * 4)) & 15n)) % 16;
     return BigInt(c);
   }
@@ -53,7 +57,7 @@
     let mascara = 0;
     for (const id of cfg.especiales) mascara |= 1 << ROLES[id].bit;
     const v = BigInt(cfg.jugadores) | (BigInt(cfg.lobos) << 5n) |
-      (BigInt(mascara) << 8n) | (BigInt(cfg.semilla) << 16n);
+      (BigInt(mascara) << 8n) | (BigInt(cfg.semilla) << 18n);
     let x = v | (control(v) << 36n), s = "";
     for (let i = 0; i < 8; i++) { s = ALFABETO[Number(x & 31n)] + s; x >>= 5n; }
     return s.slice(0, 4) + "-" + s.slice(4);
@@ -70,12 +74,12 @@
     }
     const v = x & ((1n << 36n) - 1n);
     if (x >> 36n !== control(v)) return null;
-    const mascara = Number((v >> 8n) & 255n);
+    const mascara = Number((v >> 8n) & 1023n);
     const cfg = {
       jugadores: Number(v & 31n),
       lobos: Number((v >> 5n) & 7n),
       especiales: ESPECIALES.filter((id) => mascara & (1 << ROLES[id].bit)),
-      semilla: Number(v >> 16n),
+      semilla: Number(v >> 18n),
     };
     return validar(cfg) ? null : cfg;
   }
@@ -114,6 +118,7 @@
       amantes: [], alguacil: null, protegido: null, protegidoAntes: null,
       victima: null, curar: false, envenenado: null,
       vidaUsada: false, muerteUsada: false, ancianoHerido: false, sinPoderes: false,
+      zorraResultado: null, zorraSinPoder: false,
       porDisparar: [], avisos: [], registro: [],
     };
   }
@@ -129,7 +134,7 @@
     s.registro.push(`${s.fase === "noche" ? "Noche" : "Día"} ${s.noche}: ${j.nombre}, ${causa}.`);
     if (j.rol === "anciano" && ["voto", "poción", "disparo"].some((c) => causa.includes(c))) {
       s.sinPoderes = true;
-      s.avisos.push("Ha caído el Anciano a manos del pueblo: los poderes especiales se pierden.");
+      s.avisos.push("Ha caído el Árbol a manos del pueblo: los poderes especiales se pierden.");
     }
     if (j.rol === "cazador" && !s.sinPoderes) s.porDisparar.push(n);
     if (s.alguacil === n) {
@@ -150,6 +155,7 @@
       } else matar(s, v, "atacado por los lobos");
     }
     if (s.envenenado) matar(s, s.envenenado, "envenenado con una poción");
+    if (s.zorraResultado === "fallo") s.zorraSinPoder = true;
     if (s.curar) s.vidaUsada = true;
     if (s.envenenado) s.muerteUsada = true;
     if (!s.avisos.length) s.avisos.push("Esta noche no ha muerto nadie.");
@@ -178,6 +184,7 @@
     s.protegidoAntes = s.protegido;
     s.protegido = s.victima = s.envenenado = null;
     s.curar = false;
+    s.zorraResultado = null;
     s.avisos = [];
   }
 
